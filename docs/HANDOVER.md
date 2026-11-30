@@ -1,6 +1,6 @@
 # MintABear — handover
 
-Written 2026-09-15, current as of the session of 25 November. Read this first when resuming; the next session starts from "Next, in this order (written 25 November)" below, inside the 25 November entry, which follows the 24 November one.
+Written 2026-09-15, current as of the session of 30 November, late. Read this first when resuming; the next session starts from "Next, in this order (written 30 November, late)" below, after the entry "Session of 30 November, late", which follows the 30 November evening one.
 
 ## Where things stand
 
@@ -937,6 +937,104 @@ person sends it).
 - **Node 24 for MINT's gates:** `export PATH=$HOME/.nvm/versions/node/v24.22.3/bin:$PATH`; nvm's
   default stays 23. The worktree's `packages/contracts/out` is a copy from `~/trees/NFT` (same sources).
 
+**Session of 30 November, late: where the minutes go, and a VRF on Robinhood Chain to try.**
+- **With #57, per step** (mainnet, from `open` confirming; wallet approvals left out):
+
+  | Step | Time |
+  |---|---|
+  | Robinhood Chain posts the opening's batch to Ethereum | 32–96 s, median ~68 s |
+  | Worker's next pass (every 3 s); finds and rechecks the opening | 0–3 s; under 1 s |
+  | `resolve` on Arbitrum One (receipt polled every 250 ms) | ~1 s |
+  | Chainlink answers, the callback records the outcome | ~2 s, 3 s at most |
+  | Page reads the outcome (every 2 s) | 0–2 s |
+  | **Result shown**; a loser is done here | **~40 s – 1.8 min, usually ~1.3 min** |
+  | Arbitrum One posts the outcome's batch to Ethereum | 35–200 s, median ~117 s |
+  | Worker's next pass; signs the ticket (no transaction); page polls every 3 s | 0–3 s; ~1 s; 0–3 s |
+  | **Claimable** | **~1.3–5.3 min, usually ~3.3 min** |
+
+  The two postings are ~95% of it. Posting and Chainlink are measured on mainnet; the worker's and
+  the page's steps come from the code. Nothing has run end to end with #57 yet.
+- **The reply to MINT understates two ends.** Its "40 s – 1.6 min" result and "1.2–3.5 min" from
+  result to ticket come from the 12-sample run. With the full ranges the same message quotes, a
+  result can take ~1.8 min and a ticket can follow ~40 s after it. Fix before sending, if it has not gone.
+- **Ethereum (and Base) prizes early in a cycle wait longer; MINT's documents do not say so yet.**
+  The worker signs no ticket until the prize chain's settled head has passed the cycle's `start`
+  (`apps/box-worker/src/vault-claims.ts:248`). Ethereum's is its finalised head, ~13–19 min behind,
+  so an Ethereum prize won in a cycle's first ~15–20 min waits that long for its ticket. Prizes are
+  won in list order: put the Robinhood Chain and ApeChain prizes first. Belongs in the go-live notes,
+  section 8.
+- **Blockhash VRF** (`https://blockhash.xyz/docs/vrf`, guide `/guides/robinhood-chain-prevrandao-vrf`):
+  a fork of Chainlink's VRF v2.5 on Robinhood Chain, where Chainlink has no VRF (its v2.5 list,
+  rechecked 30 November, has CCIP and Data Feeds only there). Addresses and on-chain state are in
+  "Verified on-chain facts".
+  - **Trust as Chainlink's, different key holder.** The coordinator checks each proof, so the key
+    holder cannot choose a number. It can see it before delivering, and can withhold it. The draw
+    never re-requests, so withholding stops the box rather than re-rolling an outcome. The risk is liveness:
+    - a single unnamed operator;
+    - an EOA owner that can deregister the key;
+    - source not verified;
+    - one request ever on mainnet.
+  - **Conditions before any mainnet use:**
+    - verified source, and our diff against Chainlink's v2.5 coordinator;
+    - a named operator with a service agreement;
+    - the owner behind a multisig;
+    - some mainnet record.
+  - **The person's decision (30 November):** try it on the testnet on 1 December, show MINT how it
+    behaves, and leave the approach to MINT. No spec change until MINT decides: RAF-8 and CQ-17
+    name Chainlink on Arbitrum One.
+- **What "the same interface" covers** (checked 30 November):
+  - **`PrizeDraw` needs no change.** Its one coordinator call (`requestRandomWords`, native payment in
+    `extraArgs`) and its callback (`rawFulfillRandomWords`) are Chainlink's, and Blockhash keeps both.
+    The coordinator, key hash and subscription are constructor arguments.
+  - **`Deploy.s.sol` refuses it.** `_requireCoordinatorAccepts` wants nine words from `s_config`
+    (`NoCoordinator`). Blockhash answers six: `0, 2500000, 0, 38900, 0, 60`. The first two are the
+    minimum confirmations and the maximum callback gas, as in Chainlink's.
+    `s_provingKeys`, `MAX_REQUEST_CONFIRMATIONS` (200) and `getSubscription` answer as Chainlink's do.
+  - **The worker takes it by configuration.** Set `ARBITRUM_RPC_URL` to the Robinhood RPC, and
+    `DRAW_ADDRESS` and `DRAW_DEPLOY_BLOCK` to the new draw; it identifies chains by RPC.
+  - **It is not faster as it stands.** The worker still waits for the box's block to be posted before
+    it relays, and for the outcome's block before it signs. The Robinhood testnet posts every 3–6 min,
+    so that is slower than today's testnet path. The speed comes only when nothing waits:
+    - **For the trial:** the worker reads `latest` when the draw shares the box's chain. A worker
+      change; a dropped opening can still strand the draw, accepted for a test.
+    - **For production:** `open` requests the number in its own transaction (the box and the draw
+      merged, or the box calling the coordinator), so the opening and its request stand or fall
+      together. A contract change, a review, and MINT's spec decision.
+    - With either, a result shows ~3–5 s after the opening, and a Robinhood Chain prize's ticket a
+      few seconds later.
+  - **The webapp refuses it.** `server/config.ts` takes `BEARS_DRAW_CHAIN_ID` only when it equals
+    the chain `deployments.ts` pins for the home chain: Arbitrum Sepolia for 46630. A draw on 46630
+    therefore needs `deployments.ts`' testnet `draw` entry and `DEFAULT_DRAW_CHAIN` changed, which
+    is MINT's code. The box page's "posted to Ethereum, then relayed" copy changes with the trial's mode.
+
+**Next, in this order (written 30 November, late):**
+1. **Decide at the start (the person):**
+   - **Which testnet set.** Ours, retired: box `0xA15a…55a7`, test `MintABear` `0x8108…`, vault
+     `0xAE51…383d`, every role the rehearsal wallet `0x7672…04Aa`. No MINT action, but it needs that
+     keystore, test ETH on 46630 and a few test bears. Or MINT's: box `0x7A30…AbBA`, vault
+     `0x5514…e155`, every role MINT's testnet admin `0x2689…F5e7`, so MINT schedules and registers.
+   - **How MINT sees it.** On their staging, which needs the webapp change in their repository, or
+     through our local run and a report with timings.
+   - Recommendation: our set, run locally, then the report; staging once MINT wants it hands-on.
+2. **Branch** `mnt/blockhash-vrf` off `mnt/RAF-29-posted` (#57's worker), in a new worktree
+   `~/trees/NFT-blockhash`. Track it on the board as a `NONE` Task.
+3. **Deploy script:** let `_requireCoordinatorAccepts` take Blockhash's six-word `s_config` (keep
+   `NoCoordinator` for a wallet or another contract), with its test. A draw config for 46630
+   (`script/config/46630.json` is the box's, so a new name): coordinator
+   `0x000094b5303272ea593137ca65b4B15200bFb10C`, key hash
+   `0x465935d015973a8fd1c8e626980e7b1db70d4773afcf5b11d3de4ff20ee87803`, native payment,
+   confirmations 1. Wins need a small `playable` (the 19 October worker test's draw used 4), and
+   `runPrizeDraw` fixes it at 4,444, so the trial's draw is created outside it.
+4. **Subscription** on Blockhash's coordinator (46630), from the draw's owner: `createSubscription`,
+   `fundSubscriptionWithNative`, then create the draw, `addConsumer`, and `setWorker`.
+5. **Worker:** the `latest` mode when the box's and the draw's chain ids match, logged on the first
+   pass, with tests. The default stays the posted head.
+6. **Run a cycle:** schedule it on the box and the draw, register it on the vault (prizes on 46630),
+   open boxes, and time each step (opening → result → ticket → claim) over at least ten openings.
+7. **Report to MINT:** the measured timings beside #57's; the trust findings above; what production
+   would take (the opening requesting its own number, a review, the spec change). MINT decides.
+8. **Then the 30 November list below.** #57 stands whichever way MINT decides, until a switch ships.
+
 **Next, in this order (written 30 November):**
 1. **The person sends MINT the reply** (`reports/2026-11-30-message-to-mint-box-speed.md`).
 2. **MINT reviews and merges #57,** then tests on staging: results in ~3–7 min there, and the worker's
@@ -1436,7 +1534,8 @@ these.
 | ERC-6551 registry | `0x000000006551c19487814612e58FE06813775758` — byte-identical to Ethereum |
 | CREATE2 deployer | `0x4e59b44847b379578588920cA78FbF26c0B4956C` — present |
 | LayerZero EndpointV2 | absent at its canonical address |
-| Chainlink VRF v2.5 | Ethereum `0xD7f86b4b8Cae7D942340FF628F82735b7a20893a` (code present); Base `0xd5D517aBE5cF79B7e95eC98dB0f0277788aFF634` (not used); **none on 4663, none on ApeChain** (Chainlink supported-networks page) |
+| Chainlink VRF v2.5 | Ethereum `0xD7f86b4b8Cae7D942340FF628F82735b7a20893a` (code present); Base `0xd5D517aBE5cF79B7e95eC98dB0f0277788aFF634` (not used); **none on 4663, none on ApeChain** (Chainlink supported-networks page; 4663 rechecked 30 November) |
+| Blockhash VRF (Chainlink v2.5 fork) | Same addresses on 4663 and 46630: coordinator `0x000094b5303272ea593137ca65b4B15200bFb10C` (`BlockhashVRFCoordinator 1.0.0`, 21 KB, no proxy, not on Sourcify), direct-funding wrapper `0x000080f2c8C4D801110C1e3372233Ca1c102b10c`, blockhash store `0x00002393E695B5dC5b6aa34F75fB713005C0B10C`. Key hash 4663 `0x6df443054896ff7d88f233fa88e6914c33e4c058e4bce37eeb8634885b4f4a85`, 46630 `0x465935d015973a8fd1c8e626980e7b1db70d4773afcf5b11d3de4ff20ee87803` (registered, max gas price 50 gwei). Owner on 4663 the EOA `0x0000Dc93110dd95d54e6925B8d2Fcd45D7b0b10c`, on 46630 `0xFF4dbD33333dAEED1Bf6D83251C675Fdc67e86CE`. On 4663 one subscription (the owner's, for the wrapper) and one request ever; three subscriptions on 46630. Minimum confirmations 0, maximum 200; callback gas up to 2,500,000; paid in ETH, gas plus 60%. Read 30 November |
 | ApeChain | chain id **33139**, RPC `https://rpc.apechain.com/http`; Curtis testnet 33111 |
 | Chainlink VRF v2.5, Arbitrum | Arbitrum One (42161) `0x3C0Ca683b403E37668AE3DC4FB62F4B29B6f7a3e`, LINK `0xf97f4df75117a78c1A5a0DBb814Af92458539FB4`; Arbitrum Sepolia (421614) `0x5CE8D5A2BC84beb22a398CCA51996F7930313D61`; both answer `getActiveSubscriptionIds` with 256-bit ids and `MAX_NUM_WORDS` 500 |
 | MINT's admin | `0x153052B43c8fD4ec01f14D1Edd8660778daa6141` — EOA; transactions on 4663 and Ethereum |
