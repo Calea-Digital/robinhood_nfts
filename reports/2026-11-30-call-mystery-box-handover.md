@@ -29,16 +29,20 @@ week" means this week (30 Nov to 4 Dec)**.
   - prize wallet: 0.034 ETH on 4663, 0 on Arbitrum One.
 - MINT's `release/1.5` changed the worker and the client a little (finality wait, review fixes). Our
   gates have not run on their branches. The contracts are unchanged since `c94c036`.
-- **Results are not instant under MINT's worker.** It relays an opening only once it is final on
-  Robinhood Chain, and it signs a ticket only once the win is final on Arbitrum.
-  - Measured lag of the `finalized` head: about 17 min on 4663, about 17 min on Arbitrum One, 20–22
-    min on the testnets.
-  - So a result shows about 20 min after opening, and a ticket about 35–40 min after.
-  - **An opening in a cycle's last minutes can miss the claim deadline** (`end` + 1 h) if finality
-    slows down. The fix needs no code: pause the box about an hour before `end`.
-- **The staging worker will raise `relay-stalled` on every opening.** On `release/1.5`
-  `STALL_ALARM_SECONDS` defaults to 300 s. MINT's unmerged `mnt-1186` branch raises it to 1800 s. Tell
-  them to set it to 2700 explicitly.
+- **Results took ~20 min under MINT's `release/1.5` worker, tickets ~40.** It read every chain at
+  its `finalized` head: ~19 min behind on 4663, ~20 on Arbitrum One, ~15 on the testnets (measured
+  30 Nov). MINT's testers reported the 20 minutes the same day.
+  - **Fixed in mintdotio/NFT#57 into `release/1.5`** (branch `mnt/RAF-29-posted`, `b0b89fa`; `reports/2026-11-30-message-to-mint-box-speed.md`).
+    The worker reads Robinhood Chain and Arbitrum One at the newest block posted to Ethereum
+    (NodeInterface `findBatchContainingBlock`): 32–82 s and 66–193 s behind. A result shows in
+    ~1–1.5 min, and a claimable ticket 2–5 min after opening. RAF-29 and RAF-18 were modified to say so.
+  - Relaying at `latest` (MINT's Claude's suggestion) was rejected. A dropped or reordered opening
+    can stop the draw for good: a re-opened bear meets `AlreadyResolved`, and only `resolve`
+    advances the draw.
+  - Close openings ~15 min before `end` (pause the box): tickets take minutes, claims run to
+    `end` + 1 h.
+- **`STALL_ALARM_SECONDS`:** 300 on mainnet and 900 on staging, set explicitly. The default is 300 on
+  `release/1.5`; MINT's unmerged `mnt-1186` branch raises it to 1800.
 - **VRF cost** (Arbitrum One coordinator, read today: native premium 60%, no flat fee, gas 0.02 gwei):
   about 0.00001 ETH a request, about 0.045 ETH for a cycle where every bear opens. It can be up to 100
   times more at the 2 gwei cap of the key hash. Recommend 0.1 ETH to start and a floor of 0.02 ETH.
@@ -124,9 +128,10 @@ set to MINT's.
    - **The subscription must never run dry.** Chainlink drops an unpaid request after 24 h; our
      draw never re-requests and applies in order, so one dropped request stops the draw for good.
      Fund it with 0.1 ETH and keep it above 0.02 ETH.
-   - **Results take about 20 minutes, and tickets about 40.** Their worker waits for finality on
-     both chains. So: close openings about an hour before `end` by pausing the box, and finish
-     registering at least an hour before `start`. Their copy must not promise an instant result.
+   - **Results take about a minute, and tickets 2–5 minutes, once our worker PR is deployed.**
+     Without it, ~20 and ~40. Close openings about 15 minutes before `end` by pausing the box, and
+     finish registering at least 15 minutes before `start`. Their copy must not promise an instant
+     result.
    - **The odds are low if few bears open.** The pool is drawn as if all 4,444 open: 20 prizes and
      1,000 openings give about 4–5 wins. Their marketing must not promise more, and the page's
      "every prize is won before the last box" must go.
@@ -134,7 +139,7 @@ set to MINT's.
    - **The list's order is the order prizes are won**: the first winner gets prize 1.
    - **No back-to-back cycles.** The box refuses to schedule the next cycle until the current one has
      ended, so they schedule it right after `end`.
-   - **`STALL_ALARM_SECONDS=2700`** on both worker services.
+   - **`STALL_ALARM_SECONDS`** set explicitly: 300 on mainnet, 900 on staging.
 7. **Calea's role from here** (3 min): what you decided in point 3 above. After deployment, Calea
    holds no role on-chain.
 

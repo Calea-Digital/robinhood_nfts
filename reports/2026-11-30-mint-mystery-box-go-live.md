@@ -2,9 +2,11 @@
 
 **For MINT (Iñigo, Lorenzo).** From Calea, 30 November 2026.
 
-No new contract or worker code is needed. Everything below uses the contracts, deploy scripts, box
-worker and `/nft/admin` page already in `mintdotio/NFT`. The only code change is the site's mainnet
-addresses (section 6), plus a Release button if MINT wants one (section 2). The detailed references
+No new contract code is needed. Everything below uses the contracts, deploy scripts, box worker and
+`/nft/admin` page already in `mintdotio/NFT`, with one update to the worker and the box page
+(pull request https://github.com/mintdotio/NFT/pull/57, 30 November): it brings a result down from ~20 minutes to about one, and a
+winner's ticket from ~40 minutes to 2–5. Deploy it before the first cycle. The other code change is
+the site's mainnet addresses (section 6), plus a Release button if MINT wants one (section 2). The detailed references
 are in that repository:
 
 - `packages/contracts/docs/RUNBOOK.md`: the sections "Mystery box" and "Prize vault" (every command);
@@ -126,11 +128,14 @@ In `packages/contracts`, after `forge build`:
    - `PRIZE_RPC_URLS`: Robinhood Chain only, for the first cycle;
    - `WORKER_PRIVATE_KEY`, sealed;
    - **`ALARM_WEBHOOK_URL`**, to a channel someone watches;
-   - **`STALL_ALARM_SECONDS=2700`**. The worker relays an opening only once it is final on Robinhood
-     Chain, which takes about 17 minutes today. On `release/1.5` the default is 300 seconds, so
-     without this setting `relay-stalled` fires on every opening.
+   - **`STALL_ALARM_SECONDS=300`**, set explicitly. The worker relays an opening once Robinhood Chain
+     has posted it to Ethereum, about a minute (30 s to 3 min measured). The `mnt-1186` branch raises
+     the default to 1800, which would hide a real stall for half an hour.
 
-   `GET /ready` must answer 200.
+   `GET /ready` must answer 200. The worker's first log lines must say *"once its batch is on the
+   parent chain"* for Robinhood Chain and Arbitrum. A line saying *"no NodeInterface"* means that
+   RPC provider doesn't serve it, and the chain falls back to the 20-minute finalised head: use
+   another provider for it.
 
 ## 7. Rehearse one full cycle on the testnet first
 
@@ -139,12 +144,14 @@ MINT's testnet set has the same contracts. Run one cycle there before mainnet's 
 1. Send `release(1)` to the testnet vault `0x5514…e155` on 46630, Sepolia and Curtis (anyone may,
    since cycle 1 has ended). Until then cycle 1's prizes are still reserved, and registering them for
    cycle 2 fails with `Unfunded`.
-2. Start `box-worker-staging`, with `STALL_ALARM_SECONDS=2700` (testnet finality takes about 20
-   minutes), and check its `/ready`.
+2. Start `box-worker-staging`, with `STALL_ALARM_SECONDS=900` (the Robinhood testnet posts its
+   batches to Ethereum only every 3–6 minutes), and check its `/ready` and its first log lines
+   (section 6).
 3. Through `/nft/admin`'s wizard: list, fund, schedule on both chains, register, compare. Finish at
-   least an hour before the cycle's start.
+   least 15 minutes before the cycle's start.
 4. Testers need bears: the testnet mint is sold out, so send them bears.
-5. Open boxes and see real Chainlink answers arrive, about 20 to 25 minutes after each opening. To
+5. Open boxes and see real Chainlink answers arrive, about 3 to 7 minutes after each opening on the
+   testnet (about a minute on mainnet), and a win's ticket 1 to 3 minutes after its result. To
    see a win and a claim, use one of these:
    - a draw deployed with a small playable count (`BEARS_TESTNET_DRAW_PLAYABLE=30`);
    - the local chain (`bears:local`).
@@ -152,8 +159,9 @@ MINT's testnet set has the same contracts. Run one cycle there before mainnet's 
 
 ## 8. Each cycle on mainnet (MINT's admin and prize wallet)
 
-**Before `start`, in this order.** Finish at least an hour before `start`: the worker sees new terms
-only once they are final (about 17 minutes), and it does not sign tickets until then.
+**Before `start`, in this order.** Finish at least 15 minutes before `start`: the worker sees new
+terms once Robinhood Chain has posted them to Ethereum (about a minute), and it signs no ticket
+until then.
 1. Build the prize list on `/nft/admin` (at most 32). **The list's order is the order prizes are
    won:** the first winner gets prize 1, the second prize 2, and so on. Publish the list.
 2. **Prize wallet:** fund the vault on each prize's chain.
@@ -170,9 +178,9 @@ only once they are final (about 17 minutes), and it does not sign tickets until 
 | `gas-low` | send ETH on Arbitrum One to the worker |
 | `relay-stalled`, `not-the-worker`, `draw-paused` | follow the worker README's table |
 
-**About an hour before `end`: close openings by pausing the box** (`setPaused(true)` on the box only).
-- A late opening's ticket arrives about 35 to 40 minutes after it is made, and claims close one hour
-  after `end`. An opening in the cycle's last minutes could lose its prize if finality slows down.
+**About 15 minutes before `end`: close openings by pausing the box** (`setPaused(true)` on the box only).
+- A late opening's ticket arrives 2 to 5 minutes after it is made, and claims close one hour after
+  `end`. The 15 minutes leave room for a batch poster that is running slow.
 - Pausing the box moves no deadline and touches nothing else.
 - Lift the pause once the next cycle is scheduled.
 
@@ -189,7 +197,7 @@ only once they are final (about 17 minutes), and it does not sign tickets until 
   - Chainlink keeps an unpaid request for 24 hours, then drops it.
   - The draw never asks twice for the same opening, and it applies outcomes in order. So one dropped
     request stops the draw for every later opening, and that has no clean fix.
-  - Keep the balance above 0.02 ETH. `outcome-stalled` (after 30 minutes) is the early warning.
+  - Keep the balance above 0.02 ETH. `outcome-stalled` (after `STALL_ALARM_SECONDS`, 5 minutes on mainnet) is the early warning.
 - **Pause the box before the draw; lift the draw's pause first.** Otherwise an opening can be made
   that cannot be relayed.
 - **Never pause a vault after a cycle's `end`.** The claim hour keeps running during a pause.
@@ -205,9 +213,10 @@ only once they are final (about 17 minutes), and it does not sign tickets until 
 - **One open per bear per cycle.** The shot belongs to the bear: a bear opened and then sold cannot
   be opened again in that cycle.
 - **The result is decided by Chainlink.** Neither MINT nor the worker can choose it.
-- **It is not instant.** The worker relays an opening only once it is final on Robinhood Chain (about
-  17 minutes today). A result therefore shows about 20 minutes after opening. A winner's ticket shows
-  about 35 to 40 minutes after, because the win must also be final on Arbitrum.
+- **It takes about a minute.** The worker relays an opening once Robinhood Chain has posted it to
+  Ethereum, where it can no longer be dropped or reordered. A result therefore shows about a minute after opening. A
+  winner's ticket shows 2 to 5 minutes after opening, because the win must also be posted to Ethereum
+  from Arbitrum.
 - **Odds:** at each open, the chance is (prizes left) / (bears not yet drawn), starting from 4,444.
   - Prizes are drawn as if every bear opens, so fewer openings means fewer wins. For example, with 20
     prizes and 1,000 openings, expect about 4 or 5 wins.
@@ -215,7 +224,7 @@ only once they are final (about 17 minutes), and it does not sign tickets until 
   - The `/nft` page says "every prize is won before the last box". That is true only if all 4,444
     bears open; change it to match these odds.
 - **Claiming:** a winner claims on the prize's chain, paying gas there, **before one hour after the
-  cycle ends**, or the prize carries over. Openings close about an hour before the end (section 8).
+  cycle ends**, or the prize carries over. Openings close about 15 minutes before the end (section 8).
 
 ## 11. Known risks, accepted
 

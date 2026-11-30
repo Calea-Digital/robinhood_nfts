@@ -906,6 +906,44 @@ person sends it).
   signer allowed 6–7 July 2027. `setMaxSupply(0)` on it closes every mint route while nothing is
   minted there.
 
+**Session of 30 November, evening: the mystery box's speed. Done.**
+- **MINT measured ~20 min from opening to result on the testnet.** The cause is MINT's worker change
+  of 19 November (`73e6067`, in their security hardening): every chain is read at `finalized`, about
+  15–20 min behind on mainnet, twice in a row (relay, then ticket). Result ~20 min, ticket ~40.
+  Chainlink VRF on Arbitrum One answers in ~2 s (86 requests on our lane, measured).
+- **Fix: mintdotio/NFT#57**, open into `release/1.5` from `mnt/RAF-29-posted` (`b0b89fa`, worktree
+  `~/trees/NFT-posted`).
+  - `SettledHead` in `apps/box-worker/src/finality.ts`: the newest block posted to Ethereum, via
+    NodeInterface `0x…C8` `findBatchContainingBlock`.
+    - Nitro's bare `execution reverted` means "not posted". `0x` means the chain has no NodeInterface,
+      and it is read at `finalized`.
+    - Any later failure takes the finalised head for that read; `head-lagging` alarms.
+  - Log searches re-read the last 6,000 blocks; receipts are polled every 250 ms.
+  - The page polls a waiting win's ticket every 3 s, for up to 15 min.
+  - Gates: box-worker 53 tests (16 new), webapp 153, and the build. A senior review and an
+    adversarial pass ran, and every finding is fixed; 19 planted breakages were caught.
+  - Measured: Robinhood posts in 32–96 s and Arbitrum One in 35–200 s, so a result takes ~1 min and a
+    claimable ticket 2–5 min. The Robinhood testnet posts every 3–6 min.
+- **Why not `latest`** (MINT's Claude's suggestion): a dropped or reordered relayed opening stops the
+  draw for good. A re-opened bear meets `AlreadyResolved`, and only `resolve` advances the draw.
+- **Spec:** RAF-29 and RAF-18 modified (`9914fcc`, archive `2026-11-30-raf-29-posted-relay`); the
+  board refreshed MNT-43 and MNT-59. The read-back flags MNT-188 (Spec Ref WL-1, informative,
+  unresolved), which predates this change: the person cancels or closes it.
+- **Reports:**
+  - The reply to MINT: `reports/2026-11-30-message-to-mint-box-speed.md`.
+  - The go-live notes: stall alarm 300 on mainnet and 900 on staging; openings close 15 min before
+    `end`; the new timings.
+  - The call brief.
+- **Node 24 for MINT's gates:** `export PATH=$HOME/.nvm/versions/node/v24.22.3/bin:$PATH`; nvm's
+  default stays 23. The worktree's `packages/contracts/out` is a copy from `~/trees/NFT` (same sources).
+
+**Next, in this order (written 30 November):**
+1. **The person sends MINT the reply** (`reports/2026-11-30-message-to-mint-box-speed.md`).
+2. **MINT reviews and merges #57,** then tests on staging: results in ~3–7 min there, and the worker's
+   first log lines saying "once its batch is on the parent chain". `mnt-1186` conflicts mechanically
+   with #57; whichever merges second resolves it.
+3. **Then the 25 November list below** (steps 5–7) and the go-live notes' deploys.
+
 **Next, in this order (written 25 November):**
 1. **The person sends MINT the mainnet message** today. Before 26 November 15:00 UTC, on MINT's
    side: the provenance hash (if wanted), the site's `deployments.ts`, the Team list, the
