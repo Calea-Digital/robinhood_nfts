@@ -91,8 +91,11 @@ meets which state of the prize pool. It can only delay one, and a delay is visib
 gets its own random number. Several can be in flight at once, but results are applied in order.
 Each relay names the bear that opened, so every result can be matched to its opening on Robinhood
 Chain, and the draw refuses a bear relayed twice in one cycle, a relay with no opener, and a relay
-once a cycle's bears are all relayed. The worker relays an opening once Robinhood Chain's
-sequencer has confirmed it. A random number is never lost to a failed delivery: the draw stores
+once a cycle's bears are all relayed. The worker relays an opening once Robinhood Chain
+has posted it to Ethereum, about a minute after it is made: from then on the sequencer can no
+longer drop or reorder it. An opening relayed earlier and then dropped by a sequencer fault could
+stop the draw for good, since the draw takes only the next opening and refuses a bear relayed
+twice in one cycle. A random number is never lost to a failed delivery: the draw stores
 each number as it arrives, and anyone can apply the stored numbers in order, so a cycle's last
 results are recorded even when no further opening follows.
 
@@ -111,7 +114,10 @@ an outcome, only when it is recorded. `applyOutcomes` reverts with `Insufficient
 for gas with fewer than `maxCount` applied and the next opening's word stored, so a wallet's gas
 estimate applies every ready outcome up to `maxCount`; the callback and `resolve` stop quietly
 instead. A delayed open shows as a `BoxOpened` with no `OutcomeRecorded`; a relayed open that
-matches no `BoxOpened` on 4663 is visible the same way. An open made before its cycle's `end` is
+matches no `BoxOpened` on 4663 is visible the same way. The worker reads the box at Robinhood
+Chain's settled head, never at the latest block: the newest block for which Arbitrum's NodeInterface
+(`0x…C8`) answers `findBatchContainingBlock`, which reverts for a block not yet posted. Through an
+RPC that serves no NodeInterface it reads the finalised head. An open made before its cycle's `end` is
 resolved even if the word arrives after it.
 
 #### Scenario: Relays are accepted only in order
@@ -302,7 +308,8 @@ A cycle runs in this order:
 2. Holders open boxes inside the window.
 3. The worker carries each opening to the draw, in order.
 4. Random numbers arrive and outcomes are recorded.
-5. For each win the worker signs a claim ticket and serves it to the page; the winner claims on
+5. For each win the worker signs a claim ticket, once the win is posted to Ethereum like the
+   opening (RAF-29), and serves it to the page; the winner claims on
    the prize's chain until one hour after the cycle's end (CQ-22), and the worker records
    each claim on the draw.
 6. After the window, unclaimed prizes are released for a later cycle, and MINT schedules the
@@ -322,8 +329,8 @@ when its gas runs low and when an opening waits too long for its outcome.
 *Technical note.* A service in MINT's repository (`apps/box-worker`), packaged like the whitelist
 API: a Dockerfile, Railway configuration and a health check. It reads `BoxOpened` on Robinhood
 Chain and `nextToResolve`, `nextToApply` and `openCount` on both game chains, and calls `resolve`,
-`applyOutcomes` and `recordPayout` on `PrizeDraw` through the client library (DEL-6). For each
-`OutcomeRecorded` that won, it signs the EIP-712 ticket of RAF-36 and serves it at
+`applyOutcomes` and `recordPayout` on `PrizeDraw` through the client library (DEL-6). It reads every chain at its settled head (RAF-29's note): Robinhood Chain's box, Arbitrum One's
+draw, and each prize chain's vault. For each `OutcomeRecorded` that won, it signs the EIP-712 ticket of RAF-36 and serves it at
 `GET /tickets/:openIndex` and by wallet; it watches each vault's `PrizeClaimed` and records the
 claim's transaction with `recordPayout`. The key is a secret in MINT's Railway project; MINT's
 admin sets the address with `setWorker` and each vault's `setSigner`. Its gas per relay is
